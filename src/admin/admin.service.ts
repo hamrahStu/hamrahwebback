@@ -1,6 +1,6 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { ApplicationsService } from '../applications/applications.service.js';
-import { canAdminMove, STATUS_LABELS, type ApplicationStatus } from '../common/application-status.js';
+import { canAdminMove, DOCUMENT_TYPE_LABELS, STATUS_LABELS, type ApplicationStatus } from '../common/application-status.js';
 import { NotificationsService } from '../notifications/notifications.service.js';
 import { SupabaseService } from '../supabase/supabase.service.js';
 import type {
@@ -112,8 +112,8 @@ export class AdminService {
     if (!updated) throw new ConflictException('The application status changed meanwhile, please reload');
     await this.notifications.notify(
       app.student_id as string,
-      'Application status updated',
-      `New status: ${STATUS_LABELS[dto.status]}${dto.note ? `. ${dto.note}` : ''}`,
+      'وضعیت درخواست شما تغییر کرد',
+      `وضعیت جدید: ${STATUS_LABELS[dto.status]}${dto.note ? `. ${dto.note}` : ''}`,
       id,
     );
     return updated;
@@ -140,12 +140,12 @@ export class AdminService {
       .select('*').single();
     if (error) throw new Error(`Could not save the request: ${error.message}`);
     if (status !== 'documents_required') {
-      const moved = await this.applications.changeStatus(id, status, 'documents_required', adminId, `Requested: ${dto.document_type}`);
+      const moved = await this.applications.changeStatus(id, status, 'documents_required', adminId, `درخواست مدرک: ${DOCUMENT_TYPE_LABELS[dto.document_type] ?? dto.document_type}`);
       if (!moved) throw new ConflictException('The application status changed meanwhile, please reload');
     }
     await this.notifications.notify(
-      app.student_id as string, 'Documents requested',
-      `Please upload: ${dto.document_type}${dto.message ? `. ${dto.message}` : ''}`, id,
+      app.student_id as string, 'مدرک جدیدی از شما خواسته شد',
+      `لطفاً این مدرک را بارگذاری کنید: ${DOCUMENT_TYPE_LABELS[dto.document_type] ?? dto.document_type}${dto.message ? `. ${dto.message}` : ''}`, id,
     );
     return data;
   }
@@ -164,7 +164,7 @@ export class AdminService {
       // The student must be able to replace it: open a request and reopen uploads.
       await this.requestDocument(adminId, id, {
         document_type: doc.type as DocumentRequestDto['document_type'],
-        message: `Rejected: ${dto.review_comment}`,
+        message: `رد شد: ${dto.review_comment}`,
       }).catch((e: unknown) => {
         if (!(e instanceof BadRequestException)) throw e; // e.g. already approved: just record the review
       });

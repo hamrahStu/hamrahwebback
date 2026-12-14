@@ -172,7 +172,7 @@ export class ApplicationsService {
     const updated = await this.changeStatus(id, 'draft', 'submitted', userId, null, snapshot);
     if (!updated) throw new ConflictException('This application was already submitted');
     await this.notifications.notify(
-      userId, 'Application received', `Your application to ${program.title as string} was submitted.`, id,
+      userId, 'درخواست شما دریافت شد', `درخواست شما برای برنامهٔ «${program.title as string}» ارسال شد و به‌زودی بررسی می‌شود.`, id,
     );
     return updated;
   }
@@ -193,7 +193,7 @@ export class ApplicationsService {
     if (readiness.missing_documents.length) {
       throw new BadRequestException({ message: 'The application is incomplete', ...readiness });
     }
-    const updated = await this.changeStatus(id, 'documents_required', 'in_review', userId, 'Student provided the requested documents');
+    const updated = await this.changeStatus(id, 'documents_required', 'in_review', userId, 'دانشجو مدارک درخواستی را بارگذاری کرد');
     if (!updated) throw new ConflictException('The application status changed, please reload');
     return updated;
   }

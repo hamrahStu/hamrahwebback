@@ -9,6 +9,12 @@ export const listProgramsSchema = z.object({
   university: z.string().trim().min(1).max(100).optional(),
   institutionId: z.coerce.number().int().optional(),
   city: z.string().trim().min(1).max(100).optional(),
+  /** Exact country, e.g. "Turkey". */
+  country: z.string().trim().min(1).max(100).optional(),
+  /** Exact faculty (academic unit) as stored, e.g. "Economics.and.Administrative.Sciences" (see /programs/filters). */
+  faculty: z.string().trim().min(1).max(200).optional(),
+  /** Exact currency code, e.g. "USD". */
+  currency: z.string().trim().min(1).max(10).optional(),
   /** Exact campus name, e.g. "Taksim campus" (see /universities for each university's campuses). */
   campus: z.string().trim().min(1).max(150).optional(),
   /** Exact value as stored, e.g. "Bachelor" or "Master with Thesis" (see /programs/filters). */

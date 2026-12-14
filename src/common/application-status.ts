@@ -23,12 +23,22 @@ export function studentCanEditDocuments(status: ApplicationStatus): boolean {
   return status === 'draft' || status === 'documents_required';
 }
 
+/** Persian labels: the site is Persian, and these texts are shown to students (notifications, history). */
 export const STATUS_LABELS: Record<ApplicationStatus, string> = {
-  draft: 'Draft',
-  submitted: 'Submitted',
-  in_review: 'Under review',
-  documents_required: 'Documents required',
-  approved: 'Approved',
-  rejected: 'Rejected',
-  completed: 'Completed',
+  draft: 'پیش‌نویس',
+  submitted: 'ارسال‌شده',
+  in_review: 'در حال بررسی',
+  documents_required: 'نیازمند مدارک',
+  approved: 'تأیید شده',
+  rejected: 'رد شده',
+  completed: 'تکمیل شده',
+};
+
+export const DOCUMENT_TYPE_LABELS: Record<string, string> = {
+  passport: 'پاسپورت',
+  diploma: 'دیپلم',
+  transcript: 'ریز نمرات',
+  language_certificate: 'مدرک زبان',
+  photo: 'عکس',
+  other: 'سایر',
 };

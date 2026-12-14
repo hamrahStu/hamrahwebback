@@ -8,6 +8,8 @@ interface CatalogRow {
   official_website: string | null;
   country: string | null;
   city: string | null;
+  academic_unit: string | null;
+  currency_code: string | null;
   campus_name: string | null;
   qualification: string | null;
   instruction_language: string | null;
@@ -33,11 +35,14 @@ interface Catalog {
     /** Language names found inside the values, e.g. "English" (matches mixed/partial too). */
     languageGroups: string[];
     cities: string[];
+    countries: string[];
+    faculties: string[];
+    currencies: string[];
     studyPeriods: string[];
     terms: string[];
     availabilities: string[];
     /** Number of programs per value, per list above. */
-    counts: Record<'qualifications' | 'languages' | 'languageGroups' | 'cities' | 'studyPeriods' | 'terms' | 'availabilities', Record<string, number>>;
+    counts: Record<'qualifications' | 'languages' | 'languageGroups' | 'cities' | 'countries' | 'faculties' | 'currencies' | 'studyPeriods' | 'terms' | 'availabilities', Record<string, number>>;
     /** Lowest / highest yearly price (USD) found in the data, for a price slider. */
     tuitionRange: { min: number; max: number } | null;
   };
@@ -67,6 +72,9 @@ export class ProgramsService {
           p_university: query.university ?? null,
           p_institution_id: query.institutionId ?? null,
           p_city: query.city ?? null,
+          p_country: query.country ?? null,
+          p_faculty: query.faculty ?? null,
+          p_currency: query.currency ?? null,
           p_campus: query.campus ?? null,
           p_qualification: query.qualification ?? null,
           p_language: query.language ?? null,
@@ -115,7 +123,7 @@ export class ProgramsService {
       const { data, error } = await this.supabase.admin
         .from('programs')
         .select(
-          'institution_id,institution,official_website,country,city,campus_name,qualification,instruction_language,study_period,pricing',
+          'institution_id,institution,official_website,country,city,academic_unit,currency_code,campus_name,qualification,instruction_language,study_period,pricing',
         )
         .order('program_id')
         .range(from, from + 999)
@@ -129,6 +137,7 @@ export class ProgramsService {
     const cnt = {
       qualifications: new Map<string, number>(), languages: new Map<string, number>(),
       languageGroups: new Map<string, number>(), cities: new Map<string, number>(),
+      countries: new Map<string, number>(), faculties: new Map<string, number>(), currencies: new Map<string, number>(),
       studyPeriods: new Map<string, number>(), terms: new Map<string, number>(),
       availabilities: new Map<string, number>(),
     };
@@ -144,6 +153,9 @@ export class ProgramsService {
       // "English / Turkish" and "30% English" both belong to the "English" group.
       for (const g of new Set(r.instruction_language?.match(/\p{Lu}\p{L}{2,}/gu) ?? [])) bump(cnt.languageGroups, g);
       bump(cnt.cities, r.city);
+      bump(cnt.countries, r.country);
+      bump(cnt.faculties, r.academic_unit);
+      bump(cnt.currencies, r.currency_code);
       bump(cnt.studyPeriods, r.study_period);
       const terms = new Set<string>();
       const avail = new Set<string>();
@@ -191,12 +203,16 @@ export class ProgramsService {
         languages: keys(cnt.languages),
         languageGroups: keys(cnt.languageGroups),
         cities: keys(cnt.cities),
+        countries: keys(cnt.countries),
+        faculties: keys(cnt.faculties),
+        currencies: keys(cnt.currencies),
         studyPeriods: keys(cnt.studyPeriods),
         terms: keys(cnt.terms),
         availabilities: keys(cnt.availabilities),
         counts: {
           qualifications: obj(cnt.qualifications), languages: obj(cnt.languages),
           languageGroups: obj(cnt.languageGroups), cities: obj(cnt.cities),
+          countries: obj(cnt.countries), faculties: obj(cnt.faculties), currencies: obj(cnt.currencies),
           studyPeriods: obj(cnt.studyPeriods), terms: obj(cnt.terms), availabilities: obj(cnt.availabilities),
         },
         tuitionRange: Number.isFinite(minPrice) ? { min: minPrice, max: maxPrice } : null,
