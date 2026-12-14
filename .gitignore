@@ -1,0 +1,29 @@
+# Secrets - never commit
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Dependencies / builds
+node_modules/
+dist/
+.next/
+out/
+build/
+coverage/
+*.tsbuildinfo
+next-env.d.ts
+
+# Supabase local state (keeps migrations + config.toml tracked)
+supabase/.temp/
+supabase/.branches/
+supabase/.env
+
+# OS / editor / logs
+.DS_Store
+*.log
+npm-debug.log*
+.idea/
+.vscode/
+.claude/settings.local.json

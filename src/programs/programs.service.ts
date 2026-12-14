@@ -1,0 +1,208 @@
+import { Injectable, NotFoundException } from '@nestjs/common';
+import { SupabaseService } from '../supabase/supabase.service.js';
+import type { ListProgramsQuery } from './programs.schemas.js';
+
+interface CatalogRow {
+  institution_id: number | null;
+  institution: string | null;
+  official_website: string | null;
+  country: string | null;
+  city: string | null;
+  campus_name: string | null;
+  qualification: string | null;
+  instruction_language: string | null;
+  study_period: string | null;
+  pricing: Record<string, unknown>[] | null;
+}
+
+export interface University {
+  institutionId: number;
+  name: string | null;
+  website: string | null;
+  country: string | null;
+  city: string | null;
+  campuses: string[];
+  programCount: number;
+}
+
+interface Catalog {
+  universities: University[];
+  filters: {
+    qualifications: string[];
+    languages: string[];
+    /** Language names found inside the values, e.g. "English" (matches mixed/partial too). */
+    languageGroups: string[];
+    cities: string[];
+    studyPeriods: string[];
+    terms: string[];
+    availabilities: string[];
+    /** Number of programs per value, per list above. */
+    counts: Record<'qualifications' | 'languages' | 'languageGroups' | 'cities' | 'studyPeriods' | 'terms' | 'availabilities', Record<string, number>>;
+    /** Lowest / highest yearly price (USD) found in the data, for a price slider. */
+    tuitionRange: { min: number; max: number } | null;
+  };
+}
+
+const CACHE_MS = 5 * 60_000;
+
+@Injectable()
+export class ProgramsService {
+  private catalog?: { at: number; value: Catalog };
+
+  constructor(private readonly supabase: SupabaseService) {}
+
+  invalidateCache() {
+    this.catalog = undefined;
+  }
+
+  async list(query: ListProgramsQuery) {
+    const { page, limit } = query;
+    const from = (page - 1) * limit;
+    // Filtering happens in the database function search_programs (see the program_search migration).
+    const { data, count, error } = await this.supabase.admin
+      .rpc(
+        'search_programs',
+        {
+          p_q: query.q ?? null,
+          p_university: query.university ?? null,
+          p_institution_id: query.institutionId ?? null,
+          p_city: query.city ?? null,
+          p_campus: query.campus ?? null,
+          p_qualification: query.qualification ?? null,
+          p_language: query.language ?? null,
+          p_language_group: query.languageGroup ?? null,
+          p_study_period: query.studyPeriod ?? null,
+          p_term: query.term ?? null,
+          p_availability: query.availability ?? null,
+          p_min_tuition: query.minTuition ?? null,
+          p_max_tuition: query.maxTuition ?? null,
+        },
+        { count: 'exact' },
+      )
+      .order('institution')
+      .order('title')
+      .order('program_id')
+      .range(from, from + limit - 1);
+    if (error) throw new Error(`Programs query failed: ${error.message}`);
+    return { data, page, limit, total: count ?? 0 };
+  }
+
+  async get(programId: number) {
+    const { data, error } = await this.supabase.admin
+      .from('programs')
+      .select('*')
+      .eq('program_id', programId)
+      .maybeSingle();
+    if (error) throw new Error(`Programs query failed: ${error.message}`);
+    if (!data) throw new NotFoundException('Program not found');
+    return data;
+  }
+
+  async universities() {
+    return (await this.getCatalog()).universities;
+  }
+
+  async filters() {
+    return (await this.getCatalog()).filters;
+  }
+
+  /** Universities and filter options are derived from the programs table (cached 5 min). */
+  private async getCatalog(): Promise<Catalog> {
+    if (this.catalog && Date.now() - this.catalog.at < CACHE_MS) return this.catalog.value;
+
+    const rows: CatalogRow[] = [];
+    for (let from = 0; ; from += 1000) {
+      const { data, error } = await this.supabase.admin
+        .from('programs')
+        .select(
+          'institution_id,institution,official_website,country,city,campus_name,qualification,instruction_language,study_period,pricing',
+        )
+        .order('program_id')
+        .range(from, from + 999)
+        .overrideTypes<CatalogRow[]>();
+      if (error) throw new Error(`Catalog query failed: ${error.message}`);
+      rows.push(...data);
+      if (data.length < 1000) break;
+    }
+
+    const unis = new Map<number, University & { campusSet: Set<string> }>();
+    const cnt = {
+      qualifications: new Map<string, number>(), languages: new Map<string, number>(),
+      languageGroups: new Map<string, number>(), cities: new Map<string, number>(),
+      studyPeriods: new Map<string, number>(), terms: new Map<string, number>(),
+      availabilities: new Map<string, number>(),
+    };
+    const bump = (m: Map<string, number>, v: string | null | undefined) => {
+      if (v) m.set(v, (m.get(v) ?? 0) + 1);
+    };
+    let minPrice = Infinity;
+    let maxPrice = -Infinity;
+
+    for (const r of rows) {
+      bump(cnt.qualifications, r.qualification);
+      bump(cnt.languages, r.instruction_language);
+      // "English / Turkish" and "30% English" both belong to the "English" group.
+      for (const g of new Set(r.instruction_language?.match(/\p{Lu}\p{L}{2,}/gu) ?? [])) bump(cnt.languageGroups, g);
+      bump(cnt.cities, r.city);
+      bump(cnt.studyPeriods, r.study_period);
+      const terms = new Set<string>();
+      const avail = new Set<string>();
+      for (const p of r.pricing ?? []) {
+        if (typeof p.academicTerm === 'string') terms.add(p.academicTerm);
+        if (typeof p.availability === 'string') avail.add(p.availability);
+        const price = Number(Number(p.discountedTuition) > 0 ? p.discountedTuition : p.standardTuition);
+        if (Number.isFinite(price) && price > 0) {
+          minPrice = Math.min(minPrice, price);
+          maxPrice = Math.max(maxPrice, price);
+        }
+      }
+      terms.forEach((t) => bump(cnt.terms, t));
+      avail.forEach((a) => bump(cnt.availabilities, a));
+
+      if (r.institution_id === null) continue;
+      let u = unis.get(r.institution_id);
+      if (!u) {
+        u = {
+          institutionId: r.institution_id,
+          name: r.institution,
+          website: null,
+          country: r.country,
+          city: r.city,
+          campuses: [],
+          programCount: 0,
+          campusSet: new Set(),
+        };
+        unis.set(r.institution_id, u);
+      }
+      u.programCount++;
+      if (!u.website && r.official_website) u.website = r.official_website; // first non-empty value
+      if (r.campus_name) u.campusSet.add(r.campus_name);
+    }
+
+    const sorted = (s: Set<string>) => [...s].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+    const keys = (m: Map<string, number>) => sorted(new Set(m.keys()));
+    const obj = (m: Map<string, number>) => Object.fromEntries(keys(m).map((k) => [k, m.get(k)!]));
+    const value: Catalog = {
+      universities: [...unis.values()]
+        .map(({ campusSet, ...u }) => ({ ...u, campuses: sorted(campusSet) }))
+        .sort((a, b) => (a.name ?? '').localeCompare(b.name ?? '')),
+      filters: {
+        qualifications: keys(cnt.qualifications),
+        languages: keys(cnt.languages),
+        languageGroups: keys(cnt.languageGroups),
+        cities: keys(cnt.cities),
+        studyPeriods: keys(cnt.studyPeriods),
+        terms: keys(cnt.terms),
+        availabilities: keys(cnt.availabilities),
+        counts: {
+          qualifications: obj(cnt.qualifications), languages: obj(cnt.languages),
+          languageGroups: obj(cnt.languageGroups), cities: obj(cnt.cities),
+          studyPeriods: obj(cnt.studyPeriods), terms: obj(cnt.terms), availabilities: obj(cnt.availabilities),
+        },
+        tuitionRange: Number.isFinite(minPrice) ? { min: minPrice, max: maxPrice } : null,
+      },
+    };
+    this.catalog = { at: Date.now(), value };
+    return value;
+  }
+}
