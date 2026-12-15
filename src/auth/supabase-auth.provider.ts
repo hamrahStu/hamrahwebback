@@ -22,6 +22,9 @@ export class SupabaseAuth extends JwtBearerProvider<AuthUser> {
       jwks: `${url}/auth/v1/.well-known/jwks.json`,
       issuer: `${url}/auth/v1`,
       audience: 'authenticated',
+      // Supabase stamps tokens with its own clock; a server clock a few seconds behind would
+      // otherwise reject fresh tokens as "issued in the future".
+      clockTolerance: '30s',
     });
     registry.registerProvider(this);
   }

@@ -1,3 +1,4 @@
+import { isOpenAvailability } from '../common/availability.js';
 import {
   BadRequestException,
   ConflictException,
@@ -41,7 +42,7 @@ export class ApplicationsService {
   static openTerms(program: Row): string[] {
     const pricing = Array.isArray(program.pricing) ? (program.pricing as Row[]) : [];
     return pricing
-      .filter((p) => p.availability === 'Available' && typeof p.academicTerm === 'string')
+      .filter((p) => isOpenAvailability(p.availability) && typeof p.academicTerm === 'string')
       .map((p) => p.academicTerm as string);
   }
 
