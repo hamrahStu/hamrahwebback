@@ -11,8 +11,11 @@ const CARD_COLUMNS = 'univ_key,institution_name,official_site,nation_name,munici
 export class UniversitiesService {
   constructor(private readonly supabase: SupabaseService) {}
 
-  /** univ_key -> number of programs and the (usually Persian) name used in the programs data. */
+  private info: { at: number; value: Map<number, { count: number; name: string | null }> } | null = null;
+
+  /** univ_key -> number of programs and the (usually Persian) name used in the programs data. Cached 5 minutes. */
   private async programInfo(): Promise<Map<number, { count: number; name: string | null }>> {
+    if (this.info && Date.now() - this.info.at < 5 * 60_000) return this.info.value;
     const map = new Map<number, { count: number; name: string | null }>();
     for (let from = 0; ; from += 1000) {
       const { data, error } = await this.supabase.admin
@@ -29,6 +32,7 @@ export class UniversitiesService {
       }
       if (data.length < 1000) break;
     }
+    this.info = { at: Date.now(), value: map };
     return map;
   }
 
