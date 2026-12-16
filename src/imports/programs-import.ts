@@ -121,7 +121,7 @@ export function parseProgramsJson(raw: unknown): ParseResult {
 }
 
 /** Stable JSON text (sorted keys) so jsonb key re-ordering by Postgres never looks like a change. */
-function canonical(value: unknown): string {
+export function canonical(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`;
   if (value && typeof value === 'object') {
     const o = value as Record<string, unknown>;

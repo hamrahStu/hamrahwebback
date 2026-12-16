@@ -40,8 +40,9 @@ export class AdminService {
       return n ?? 0;
     };
     const statuses = Object.keys(STATUS_LABELS) as ApplicationStatus[];
-    const [programs, students, admins, pendingImports, toReview, ...perStatus] = await Promise.all([
+    const [programs, universities, students, admins, pendingImports, toReview, ...perStatus] = await Promise.all([
       count('programs'),
+      count('universities'),
       count('profiles', (q) => q.eq('role', 'student')),
       count('profiles', (q) => q.eq('role', 'admin')),
       count('import_batches', (q) => q.eq('status', 'pending')),
@@ -56,7 +57,7 @@ export class AdminService {
       .order('updated_at', { ascending: false })
       .limit(5);
     return {
-      programs, students, admins, pending_imports: pendingImports, documents_to_review: toReview,
+      programs, universities, students, admins, pending_imports: pendingImports, documents_to_review: toReview,
       applications, recent_applications: recent.data ?? [],
     };
   }

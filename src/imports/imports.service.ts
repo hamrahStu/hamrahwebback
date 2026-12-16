@@ -9,8 +9,17 @@ import {
   type DiffResult,
   type ProgramRow,
 } from './programs-import.js';
+import {
+  applyUniversities,
+  diffUniversities,
+  loadExistingUniversities,
+  parseUniversitiesJson,
+  type UniversityRow,
+} from './universities-import.js';
 
-const LIST_COLUMNS = 'id,status,summary,created_by,created_at,applied_at';
+export type ImportKind = 'programs' | 'universities';
+
+const LIST_COLUMNS = 'id,kind,status,summary,created_by,created_at,applied_at';
 
 @Injectable()
 export class ImportsService {
@@ -19,27 +28,35 @@ export class ImportsService {
     private readonly programs: ProgramsService,
   ) {}
 
-  /** Step 1: validate the uploaded file and store a preview. Writes nothing to `programs`. */
-  async preview(userId: string, fileName: string, buffer: Buffer) {
+  /** Step 1: validate the uploaded file and store a preview. Writes nothing to the catalog tables. */
+  async preview(kind: ImportKind, userId: string, fileName: string, buffer: Buffer) {
     let json: unknown;
     try {
       json = JSON.parse(buffer.toString('utf8'));
     } catch {
       throw new BadRequestException('The file is not valid JSON');
     }
-    const { rows, errors } = parseProgramsJson(json);
-    if (errors.length) throw new BadRequestException({ message: 'Invalid programs file', errors });
-
-    const existing = await loadExisting(this.supabase.admin);
-    const { changes, summary, samples } = diffRows(rows, existing);
+    let changes: unknown[];
+    let summary: DiffResult['summary'];
+    let samples: unknown;
+    if (kind === 'universities') {
+      const { rows, errors } = parseUniversitiesJson(json);
+      if (errors.length) throw new BadRequestException({ message: 'Invalid universities file', errors });
+      ({ changes, summary, samples } = diffUniversities(rows, await loadExistingUniversities(this.supabase.admin)));
+    } else {
+      const { rows, errors } = parseProgramsJson(json);
+      if (errors.length) throw new BadRequestException({ message: 'Invalid programs file', errors });
+      ({ changes, summary, samples } = diffRows(rows, await loadExisting(this.supabase.admin)));
+    }
     if (changes.length === 0) {
-      return { batchId: null, summary, samples, message: 'No changes: the database already matches this file.' };
+      return { kind, batchId: null, summary, samples, message: 'No changes: the database already matches this file.' };
     }
 
     const { data, error } = await this.supabase.admin
       .from('import_batches')
       .insert({
         created_by: userId,
+        kind,
         status: 'pending',
         payload: changes, // only the rows that would be written
         summary: { fileName, ...summary, samples },
@@ -47,17 +64,17 @@ export class ImportsService {
       .select('id')
       .single();
     if (error) throw new Error(`Could not save the import preview: ${error.message}`);
-    return { batchId: data.id as string, summary, samples };
+    return { kind, batchId: data.id as string, summary, samples };
   }
 
-  /** Step 2: write a previewed batch into `programs`. Claimed atomically, so it runs only once. */
+  /** Step 2: write a previewed batch into `programs` or `universities`. Claimed atomically, so it runs only once. */
   async apply(batchId: string) {
     const { data: claimed, error } = await this.supabase.admin
       .from('import_batches')
       .update({ status: 'applied', applied_at: new Date().toISOString() })
       .eq('id', batchId)
       .eq('status', 'pending')
-      .select('payload')
+      .select('payload,kind')
       .maybeSingle();
     if (error) throw new Error(`Could not start the import: ${error.message}`);
     if (!claimed) {
@@ -65,9 +82,13 @@ export class ImportsService {
       throw new ConflictException('This import was already applied or rejected');
     }
     try {
+      if (claimed.kind === 'universities') {
+        const written = await applyUniversities(this.supabase.admin, claimed.payload as UniversityRow[]);
+        return { batchId, kind: 'universities', status: 'applied', written };
+      }
       const written = await applyRows(this.supabase.admin, claimed.payload as ProgramRow[]);
       this.programs.invalidateCache();
-      return { batchId, status: 'applied', written };
+      return { batchId, kind: 'programs', status: 'applied', written };
     } catch (e) {
       // Put it back so the admin can retry; upserts are idempotent.
       await this.supabase.admin

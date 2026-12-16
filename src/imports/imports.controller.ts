@@ -15,7 +15,7 @@ import { Throttle } from '@nestjs/throttler';
 import { z } from 'zod';
 import type { AuthUser } from '../auth/auth-user.js';
 import { Roles } from '../auth/roles.js';
-import { ImportsService } from './imports.service.js';
+import { ImportsService, type ImportKind } from './imports.service.js';
 
 const idParam = z.uuid();
 const MAX_FILE_BYTES = 25 * 1024 * 1024;
@@ -36,11 +36,27 @@ export class ImportsController {
   })
   @UseInterceptors(FileInterceptor('file', { limits: { fileSize: MAX_FILE_BYTES, files: 1 } }))
   upload(@CurrentUser() user: AuthUser, @UploadedFile() file?: Express.Multer.File) {
+    return this.previewFile('programs', user, file);
+  }
+
+  private previewFile(kind: ImportKind, user: AuthUser, file?: Express.Multer.File) {
     if (!file) throw new BadRequestException('Attach the JSON file in the "file" field');
     if (!file.originalname.toLowerCase().endsWith('.json')) {
       throw new BadRequestException('Only .json files are accepted');
     }
-    return this.imports.preview(user.id, file.originalname, file.buffer);
+    return this.imports.preview(kind, user.id, file.originalname, file.buffer);
+  }
+
+  /** Upload the universities JSON. Same two-step flow as programs. */
+  @Post('universities')
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({
+    schema: { type: 'object', required: ['file'], properties: { file: { type: 'string', format: 'binary' } } },
+  })
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: MAX_FILE_BYTES, files: 1 } }))
+  uploadUniversities(@CurrentUser() user: AuthUser, @UploadedFile() file?: Express.Multer.File) {
+    return this.previewFile('universities', user, file);
   }
 
   @Get()

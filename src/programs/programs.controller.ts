@@ -32,8 +32,10 @@ export class ProgramsController {
     return this.programs.get(programId);
   }
 
+  // The universities that appear in the programs data (used by the programs filter box).
+  // The real universities catalog (the universities table) is served by UniversitiesController.
   @Header('Cache-Control', 'public, max-age=60')
-  @Get('universities')
+  @Get('programs-universities')
   universities() {
     return this.programs.universities();
   }
