@@ -1,11 +1,20 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { sniffFile } from '../common/files.js';
 import { SupabaseService } from '../supabase/supabase.service.js';
 import type { ListUniversitiesQuery } from './universities.schemas.js';
 
 type Row = Record<string, unknown>;
 
 // Light columns for the cards; the long HTML texts are only sent by the detail endpoint.
-const CARD_COLUMNS = 'univ_key,institution_name,official_site,nation_name,municipality_name';
+const CARD_COLUMNS = 'univ_key,institution_name,official_site,nation_name,municipality_name,logo_path,logo_updated_at';
+const LOGO_BUCKET = 'university-logos';
+const MIME: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', webp: 'image/webp' };
+
+/** Hide the storage path; tell the page whether a logo exists and a version number for cache busting. */
+function withLogoFlags<T extends Row>(row: T) {
+  const { logo_path, logo_updated_at, ...rest } = row as Row & { logo_path?: string | null; logo_updated_at?: string | null };
+  return { ...rest, has_logo: !!logo_path, logo_v: logo_updated_at ? new Date(logo_updated_at).getTime() : null };
+}
 
 @Injectable()
 export class UniversitiesService {
@@ -50,7 +59,7 @@ export class UniversitiesService {
       page: query.page,
       limit: query.limit,
       data: (data as Row[]).map((u) => ({
-        ...u,
+        ...withLogoFlags(u),
         name_fa: info.get(u.univ_key as number)?.name ?? null,
         programs_count: info.get(u.univ_key as number)?.count ?? 0,
       })),
@@ -75,6 +84,49 @@ export class UniversitiesService {
     if (error) throw new Error(`Could not load the university: ${error.message}`);
     if (!data) throw new NotFoundException('University not found');
     const info = (await this.programInfo()).get(univKey);
-    return { ...data, name_fa: info?.name ?? null, programs_count: info?.count ?? 0 };
+    return { ...withLogoFlags(data), name_fa: info?.name ?? null, programs_count: info?.count ?? 0 };
+  }
+
+  /** The logo picture (bytes + type), read from the private bucket. */
+  async getLogo(univKey: number): Promise<{ buffer: Buffer; mime: string }> {
+    const { data, error } = await this.supabase.admin
+      .from('universities').select('logo_path').eq('univ_key', univKey).maybeSingle();
+    if (error) throw new Error(`Could not load the university: ${error.message}`);
+    if (!data?.logo_path) throw new NotFoundException('This university has no logo');
+    const file = await this.supabase.admin.storage.from(LOGO_BUCKET).download(data.logo_path);
+    if (file.error || !file.data) throw new NotFoundException('The logo file is missing from storage');
+    const ext = data.logo_path.split('.').pop() ?? 'png';
+    return { buffer: Buffer.from(await file.data.arrayBuffer()), mime: MIME[ext] ?? 'image/png' };
+  }
+
+  /** Admin: set or replace the logo. Only PNG, JPG and WEBP (checked by content, not by name). */
+  async setLogo(univKey: number, file: Buffer) {
+    const kind = sniffFile(file);
+    if (!kind || kind.ext === 'pdf') throw new BadRequestException('Only PNG, JPG or WEBP images are accepted');
+    const { data: uni, error } = await this.supabase.admin
+      .from('universities').select('univ_key,logo_path').eq('univ_key', univKey).maybeSingle();
+    if (error) throw new Error(`Could not load the university: ${error.message}`);
+    if (!uni) throw new NotFoundException('University not found');
+    const path = `${univKey}.${kind.ext}`;
+    const up = await this.supabase.admin.storage.from(LOGO_BUCKET).upload(path, file, { contentType: kind.mime, upsert: true });
+    if (up.error) throw new Error(`Upload failed: ${up.error.message}`);
+    if (uni.logo_path && uni.logo_path !== path) await this.supabase.admin.storage.from(LOGO_BUCKET).remove([uni.logo_path]);
+    const now = new Date().toISOString();
+    const { error: e2 } = await this.supabase.admin
+      .from('universities').update({ logo_path: path, logo_updated_at: now }).eq('univ_key', univKey);
+    if (e2) throw new Error(`Could not save the logo: ${e2.message}`);
+    return { univ_key: univKey, has_logo: true, logo_v: new Date(now).getTime() };
+  }
+
+  async removeLogo(univKey: number) {
+    const { data, error } = await this.supabase.admin
+      .from('universities').select('logo_path').eq('univ_key', univKey).maybeSingle();
+    if (error) throw new Error(`Could not load the university: ${error.message}`);
+    if (!data) throw new NotFoundException('University not found');
+    if (data.logo_path) await this.supabase.admin.storage.from(LOGO_BUCKET).remove([data.logo_path]);
+    const { error: e2 } = await this.supabase.admin
+      .from('universities').update({ logo_path: null, logo_updated_at: null }).eq('univ_key', univKey);
+    if (e2) throw new Error(`Could not remove the logo: ${e2.message}`);
+    return { univ_key: univKey, has_logo: false, logo_v: null };
   }
 }

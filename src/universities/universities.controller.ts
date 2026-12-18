@@ -1,6 +1,8 @@
-import { Controller, Get, Header, Param, Query } from '@nestjs/common';
+import { BadRequestException, Controller, Delete, Get, Header, Param, Put, Query, StreamableFile, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
 import { Public } from '@nestjs/authentication';
-import { ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiBody, ApiConsumes, ApiTags } from '@nestjs/swagger';
+import { Roles } from '../auth/roles.js';
 import { Throttle } from '@nestjs/throttler';
 import { listUniversitiesQuery, univKeyParam, type ListUniversitiesQuery } from './universities.schemas.js';
 import { UniversitiesService } from './universities.service.js';
@@ -26,9 +28,45 @@ export class UniversitiesController {
     return this.universities.filters();
   }
 
+  // The picture. A page on another origin shows it in an <img>, so helmet's same-origin rule is relaxed here.
+  // The URL carries ?v=<logo_v>, so a long cache is safe: a new logo gets a new URL.
+  @Throttle({ default: { limit: 600, ttl: 60_000 } })
+  @Header('Cache-Control', 'public, max-age=86400')
+  @Header('Cross-Origin-Resource-Policy', 'cross-origin')
+  @Get(':univKey/logo')
+  async logo(@Param('univKey', { schema: univKeyParam }) univKey: number) {
+    const { buffer, mime } = await this.universities.getLogo(univKey);
+    return new StreamableFile(buffer, { type: mime });
+  }
+
   @Header('Cache-Control', 'public, max-age=60')
   @Get(':univKey')
   get(@Param('univKey', { schema: univKeyParam }) univKey: number) {
     return this.universities.get(univKey);
+  }
+}
+
+const MAX_LOGO_BYTES = 2 * 1024 * 1024;
+
+@ApiTags('admin: universities')
+@ApiBearerAuth()
+@Roles('admin')
+@Controller('admin/universities')
+export class AdminUniversitiesController {
+  constructor(private readonly universities: UniversitiesService) {}
+
+  /** Set or replace a university's logo (PNG, JPG or WEBP, max 2 MB). */
+  @Put(':univKey/logo')
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({ schema: { type: 'object', required: ['file'], properties: { file: { type: 'string', format: 'binary' } } } })
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: MAX_LOGO_BYTES, files: 1 } }))
+  set(@Param('univKey', { schema: univKeyParam }) univKey: number, @UploadedFile() file?: Express.Multer.File) {
+    if (!file) throw new BadRequestException('Attach the image in the "file" field');
+    return this.universities.setLogo(univKey, file.buffer);
+  }
+
+  @Delete(':univKey/logo')
+  remove(@Param('univKey', { schema: univKeyParam }) univKey: number) {
+    return this.universities.removeLogo(univKey);
   }
 }

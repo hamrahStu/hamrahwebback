@@ -1,6 +1,6 @@
 import { Module } from '@nestjs/common';
-import { UniversitiesController } from './universities.controller.js';
+import { AdminUniversitiesController, UniversitiesController } from './universities.controller.js';
 import { UniversitiesService } from './universities.service.js';
 
-@Module({ controllers: [UniversitiesController], providers: [UniversitiesService] })
+@Module({ controllers: [UniversitiesController, AdminUniversitiesController], providers: [UniversitiesService] })
 export class UniversitiesModule {}
