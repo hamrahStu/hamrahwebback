@@ -19,6 +19,12 @@ export class ProgramsController {
     return this.programs.list(query);
   }
 
+  @Header('Cache-Control', 'public, max-age=30')
+  @Get('programs/facets')
+  facets(@Query({ schema: listProgramsChecked }) query: ListProgramsQuery) {
+    return this.programs.facets(query);
+  }
+
   // Declared before programs/:programId so "filters" is not read as an id.
   @Header('Cache-Control', 'public, max-age=60')
   @Get('programs/filters')

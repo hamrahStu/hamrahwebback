@@ -5,6 +5,7 @@ import type { ListProgramsQuery } from './programs.schemas.js';
 interface CatalogRow {
   institution_id: number | null;
   institution: string | null;
+  title: string | null;
   official_website: string | null;
   country: string | null;
   city: string | null;
@@ -31,6 +32,8 @@ interface Catalog {
   universities: University[];
   filters: {
     qualifications: string[];
+    /** Every distinct program name (for the program-name combobox). */
+    titles: string[];
     languages: string[];
     /** Language names found inside the values, e.g. "English" (matches mixed/partial too). */
     languageGroups: string[];
@@ -42,7 +45,7 @@ interface Catalog {
     terms: string[];
     availabilities: string[];
     /** Number of programs per value, per list above. */
-    counts: Record<'qualifications' | 'languages' | 'languageGroups' | 'cities' | 'countries' | 'faculties' | 'currencies' | 'studyPeriods' | 'terms' | 'availabilities', Record<string, number>>;
+    counts: Record<'titles' | 'qualifications' | 'languages' | 'languageGroups' | 'cities' | 'countries' | 'faculties' | 'currencies' | 'studyPeriods' | 'terms' | 'availabilities', Record<string, number>>;
     /** Lowest / highest yearly price (USD) found in the data, for a price slider. */
     tuitionRange: { min: number; max: number } | null;
   };
@@ -67,7 +70,27 @@ export class ProgramsService {
     const { data, count, error } = await this.supabase.admin
       .rpc(
         'search_programs',
-        {
+        this.searchArgs(query),
+        { count: 'exact' },
+      )
+      .order('institution')
+      .order('title')
+      .order('program_id')
+      .range(from, from + limit - 1);
+    if (error) throw new Error(`Programs query failed: ${error.message}`);
+    return { data, page, limit, total: count ?? 0 };
+  }
+
+  /** For each filter box: how many programs every value would give with the OTHER boxes' choices applied. */
+  async facets(query: ListProgramsQuery) {
+    const groups = (await this.getCatalog()).filters.languageGroups;
+    const { data, error } = await this.supabase.admin.rpc('program_facets', { ...this.searchArgs(query), p_groups: groups });
+    if (error) throw new Error(`Facet query failed: ${error.message}`);
+    return data as Record<string, Record<string, number>>;
+  }
+
+  private searchArgs(query: ListProgramsQuery) {
+    return {
           p_q: query.q ?? null,
           p_university: query.university ?? null,
           p_institution_id: query.institutionId ?? null,
@@ -83,16 +106,8 @@ export class ProgramsService {
           p_term: query.term ?? null,
           p_availability: query.availability ?? null,
           p_min_tuition: query.minTuition ?? null,
-          p_max_tuition: query.maxTuition ?? null,
-        },
-        { count: 'exact' },
-      )
-      .order('institution')
-      .order('title')
-      .order('program_id')
-      .range(from, from + limit - 1);
-    if (error) throw new Error(`Programs query failed: ${error.message}`);
-    return { data, page, limit, total: count ?? 0 };
+      p_max_tuition: query.maxTuition ?? null,
+    };
   }
 
   async get(programId: number) {
@@ -123,7 +138,7 @@ export class ProgramsService {
       const { data, error } = await this.supabase.admin
         .from('programs')
         .select(
-          'institution_id,institution,official_website,country,city,academic_unit,currency_code,campus_name,qualification,instruction_language,study_period,pricing',
+          'institution_id,institution,title,official_website,country,city,academic_unit,currency_code,campus_name,qualification,instruction_language,study_period,pricing',
         )
         .order('program_id')
         .range(from, from + 999)
@@ -135,7 +150,7 @@ export class ProgramsService {
 
     const unis = new Map<number, University & { campusSet: Set<string> }>();
     const cnt = {
-      qualifications: new Map<string, number>(), languages: new Map<string, number>(),
+      titles: new Map<string, number>(), qualifications: new Map<string, number>(), languages: new Map<string, number>(),
       languageGroups: new Map<string, number>(), cities: new Map<string, number>(),
       countries: new Map<string, number>(), faculties: new Map<string, number>(), currencies: new Map<string, number>(),
       studyPeriods: new Map<string, number>(), terms: new Map<string, number>(),
@@ -148,10 +163,11 @@ export class ProgramsService {
     let maxPrice = -Infinity;
 
     for (const r of rows) {
+      bump(cnt.titles, r.title);
       bump(cnt.qualifications, r.qualification);
       bump(cnt.languages, r.instruction_language);
       // "English / Turkish" and "30% English" both belong to the "English" group.
-      for (const g of new Set(r.instruction_language?.match(/\p{Lu}\p{L}{2,}/gu) ?? [])) bump(cnt.languageGroups, g);
+      for (const g of new Set(r.instruction_language?.match(/\p{L}{3,}/gu) ?? [])) bump(cnt.languageGroups, g);
       bump(cnt.cities, r.city);
       bump(cnt.countries, r.country);
       bump(cnt.faculties, r.academic_unit);
@@ -199,6 +215,7 @@ export class ProgramsService {
         .map(({ campusSet, ...u }) => ({ ...u, campuses: sorted(campusSet) }))
         .sort((a, b) => (a.name ?? '').localeCompare(b.name ?? '')),
       filters: {
+        titles: keys(cnt.titles),
         qualifications: keys(cnt.qualifications),
         languages: keys(cnt.languages),
         languageGroups: keys(cnt.languageGroups),
@@ -210,7 +227,7 @@ export class ProgramsService {
         terms: keys(cnt.terms),
         availabilities: keys(cnt.availabilities),
         counts: {
-          qualifications: obj(cnt.qualifications), languages: obj(cnt.languages),
+          titles: obj(cnt.titles), qualifications: obj(cnt.qualifications), languages: obj(cnt.languages),
           languageGroups: obj(cnt.languageGroups), cities: obj(cnt.cities),
           countries: obj(cnt.countries), faculties: obj(cnt.faculties), currencies: obj(cnt.currencies),
           studyPeriods: obj(cnt.studyPeriods), terms: obj(cnt.terms), availabilities: obj(cnt.availabilities),
