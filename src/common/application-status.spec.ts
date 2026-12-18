@@ -8,8 +8,14 @@ describe('application status rules', () => {
     expect(canAdminMove('approved', 'completed')).toBe(true);
     expect(canAdminMove('rejected', 'in_review')).toBe(true);
   });
-  it('blocks shortcuts and anything touching drafts or finished applications', () => {
-    expect(canAdminMove('submitted', 'approved')).toBe(false);
+  it('lets an admin approve without waiting for every document', () => {
+    expect(canAdminMove('submitted', 'approved')).toBe(true);
+    expect(canAdminMove('documents_required', 'approved')).toBe(true);
+    expect(canAdminMove('rejected', 'approved')).toBe(true);
+  });
+  it('blocks anything touching drafts or finished applications', () => {
+    expect(canAdminMove('draft', 'approved')).toBe(false);
+    expect(canAdminMove('completed', 'approved')).toBe(false);
     expect(canAdminMove('draft', 'in_review')).toBe(false);
     expect(canAdminMove('completed', 'in_review')).toBe(false);
     expect(canAdminMove('in_review', 'in_review')).toBe(false);

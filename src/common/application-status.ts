@@ -6,11 +6,13 @@ export type ApplicationStatus = (typeof APPLICATION_STATUSES)[number];
 /** Statuses an admin may move an application to, from each current status. */
 const ADMIN_TRANSITIONS: Record<ApplicationStatus, readonly ApplicationStatus[]> = {
   draft: [],
-  submitted: ['in_review', 'documents_required', 'rejected'],
+  // "approved" is allowed from every working status: the consultant decides whether all the
+  // documents are needed, so approval is never blocked by missing documents.
+  submitted: ['in_review', 'documents_required', 'approved', 'rejected'],
   in_review: ['documents_required', 'approved', 'rejected'],
-  documents_required: ['in_review', 'rejected'],
+  documents_required: ['in_review', 'approved', 'rejected'],
   approved: ['completed', 'in_review'],
-  rejected: ['in_review'],
+  rejected: ['in_review', 'approved'],
   completed: [],
 };
 
