@@ -1,4 +1,5 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable, NotFoundException, type OnModuleInit } from '@nestjs/common';
+import { SwrCache } from '../common/swr-cache.js';
 import { SupabaseService } from '../supabase/supabase.service.js';
 import type { ListProgramsQuery } from './programs.schemas.js';
 
@@ -54,16 +55,30 @@ interface Catalog {
 const CACHE_MS = 5 * 60_000;
 
 @Injectable()
-export class ProgramsService {
-  private catalog?: { at: number; value: Catalog };
+export class ProgramsService implements OnModuleInit {
+  // The catalog (universities + filter options) scans the whole table, so it is kept for 5 minutes and
+  // refreshed in the background. Lists and live filter counts are kept for a minute per query.
+  private readonly catalogCache = new SwrCache<Catalog>(CACHE_MS, 1);
+  private readonly listCache = new SwrCache<unknown>(60_000, 400);
 
   constructor(private readonly supabase: SupabaseService) {}
 
-  invalidateCache() {
-    this.catalog = undefined;
+  /** Warm the slow catalog at start-up, so the first visitor does not pay for it. */
+  onModuleInit() {
+    void this.getCatalog().catch(() => undefined);
   }
 
-  async list(query: ListProgramsQuery) {
+  invalidateCache() {
+    this.catalogCache.clear();
+    this.listCache.clear();
+    void this.getCatalog().catch(() => undefined);
+  }
+
+  list(query: ListProgramsQuery) {
+    return this.listCache.get(`list:${JSON.stringify(query)}`, () => this.loadList(query)) as ReturnType<ProgramsService['loadList']>;
+  }
+
+  private async loadList(query: ListProgramsQuery) {
     const { page, limit } = query;
     const from = (page - 1) * limit;
     // Filtering happens in the database function search_programs (see the program_search migration).
@@ -82,7 +97,12 @@ export class ProgramsService {
   }
 
   /** For each filter box: how many programs every value would give with the OTHER boxes' choices applied. */
-  async facets(query: ListProgramsQuery) {
+  facets(query: ListProgramsQuery) {
+    const { page: _p, limit: _l, ...filters } = query;
+    return this.listCache.get(`facets:${JSON.stringify(filters)}`, () => this.loadFacets(query)) as ReturnType<ProgramsService['loadFacets']>;
+  }
+
+  private async loadFacets(query: ListProgramsQuery) {
     const groups = (await this.getCatalog()).filters.languageGroups;
     const { data, error } = await this.supabase.admin.rpc('program_facets', { ...this.searchArgs(query), p_groups: groups });
     if (error) throw new Error(`Facet query failed: ${error.message}`);
@@ -130,8 +150,11 @@ export class ProgramsService {
   }
 
   /** Universities and filter options are derived from the programs table (cached 5 min). */
-  private async getCatalog(): Promise<Catalog> {
-    if (this.catalog && Date.now() - this.catalog.at < CACHE_MS) return this.catalog.value;
+  private getCatalog(): Promise<Catalog> {
+    return this.catalogCache.get('catalog', () => this.buildCatalog());
+  }
+
+  private async buildCatalog(): Promise<Catalog> {
 
     const rows: CatalogRow[] = [];
     for (let from = 0; ; from += 1000) {
@@ -235,7 +258,6 @@ export class ProgramsService {
         tuitionRange: Number.isFinite(minPrice) ? { min: minPrice, max: maxPrice } : null,
       },
     };
-    this.catalog = { at: Date.now(), value };
     return value;
   }
 }

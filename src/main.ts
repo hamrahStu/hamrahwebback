@@ -1,6 +1,7 @@
 import { NestFactory } from '@nestjs/core';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
+import compression from 'compression';
 import helmet from 'helmet';
 import { AppModule } from './app.module.js';
 
@@ -9,6 +10,7 @@ async function bootstrap() {
   const proxies = Number(process.env.TRUST_PROXY ?? 0);
   if (proxies > 0) app.set('trust proxy', proxies);
   app.use(helmet());
+  app.use(compression()); // JSON shrinks ~6x: the filter lists alone are ~90 KB
   app.enableCors({
     origin: (process.env.WEB_ORIGIN ?? 'http://localhost:3000').split(',').map((o) => o.trim()),
     methods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE'],

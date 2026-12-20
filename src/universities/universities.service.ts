@@ -1,4 +1,5 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException, type OnModuleInit } from '@nestjs/common';
+import { SwrCache } from '../common/swr-cache.js';
 import { sniffFile } from '../common/files.js';
 import { SupabaseService } from '../supabase/supabase.service.js';
 import type { ListUniversitiesQuery } from './universities.schemas.js';
@@ -17,14 +18,23 @@ function withLogoFlags<T extends Row>(row: T) {
 }
 
 @Injectable()
-export class UniversitiesService {
+export class UniversitiesService implements OnModuleInit {
   constructor(private readonly supabase: SupabaseService) {}
 
-  private info: { at: number; value: Map<number, { count: number; name: string | null }> } | null = null;
+  private readonly infoCache = new SwrCache<Map<number, { count: number; name: string | null }>>(5 * 60_000, 1);
+  private readonly listCache = new SwrCache<unknown>(60_000, 200);
+
+  /** Warm the slow program counts at start-up. */
+  onModuleInit() {
+    void this.programInfo().catch(() => undefined);
+  }
 
   /** univ_key -> number of programs and the (usually Persian) name used in the programs data. Cached 5 minutes. */
-  private async programInfo(): Promise<Map<number, { count: number; name: string | null }>> {
-    if (this.info && Date.now() - this.info.at < 5 * 60_000) return this.info.value;
+  private programInfo() {
+    return this.infoCache.get('info', () => this.loadProgramInfo());
+  }
+
+  private async loadProgramInfo(): Promise<Map<number, { count: number; name: string | null }>> {
     const map = new Map<number, { count: number; name: string | null }>();
     for (let from = 0; ; from += 1000) {
       const { data, error } = await this.supabase.admin
@@ -41,11 +51,14 @@ export class UniversitiesService {
       }
       if (data.length < 1000) break;
     }
-    this.info = { at: Date.now(), value: map };
     return map;
   }
 
-  async list(query: ListUniversitiesQuery) {
+  list(query: ListUniversitiesQuery) {
+    return this.listCache.get(`list:${JSON.stringify(query)}`, () => this.loadList(query)) as ReturnType<UniversitiesService['loadList']>;
+  }
+
+  private async loadList(query: ListUniversitiesQuery) {
     let q = this.supabase.admin.from('universities').select(CARD_COLUMNS, { count: 'exact' });
     if (query.q) q = q.ilike('institution_name', `%${query.q.replace(/[%_]/g, (c) => `\\${c}`)}%`);
     if (query.city) q = q.eq('municipality_name', query.city);
@@ -115,6 +128,7 @@ export class UniversitiesService {
     const { error: e2 } = await this.supabase.admin
       .from('universities').update({ logo_path: path, logo_updated_at: now }).eq('univ_key', univKey);
     if (e2) throw new Error(`Could not save the logo: ${e2.message}`);
+    this.listCache.clear();
     return { univ_key: univKey, has_logo: true, logo_v: new Date(now).getTime() };
   }
 
@@ -127,6 +141,7 @@ export class UniversitiesService {
     const { error: e2 } = await this.supabase.admin
       .from('universities').update({ logo_path: null, logo_updated_at: null }).eq('univ_key', univKey);
     if (e2) throw new Error(`Could not remove the logo: ${e2.message}`);
+    this.listCache.clear();
     return { univ_key: univKey, has_logo: false, logo_v: null };
   }
 }

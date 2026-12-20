@@ -3,7 +3,13 @@ import { ConfigService } from '@nestjs/config';
 import { AuthenticationRegistry, JwtBearerProvider, type JwtClaims } from '@nestjs/authentication';
 import type { Env } from '../config/env.js';
 import { SupabaseService } from '../supabase/supabase.service.js';
+import { SwrCache } from '../common/swr-cache.js';
 import type { AuthUser, Role } from './auth-user.js';
+
+// Role/name lookups are kept for 20 s so a page that fires several requests asks the database once.
+// (A role change or a deleted account therefore takes up to 20 s to be noticed.)
+const PROFILE_TTL_MS = 20_000;
+type Profile = { role: string; full_name: string | null } | null;
 
 /**
  * Verifies Supabase access tokens locally (signature via the project's public JWKS,
@@ -12,6 +18,8 @@ import type { AuthUser, Role } from './auth-user.js';
  */
 @Injectable()
 export class SupabaseAuth extends JwtBearerProvider<AuthUser> {
+  private readonly profiles = new SwrCache<Profile>(PROFILE_TTL_MS, 500);
+
   constructor(
     registry: AuthenticationRegistry,
     config: ConfigService<Env, true>,
@@ -31,11 +39,11 @@ export class SupabaseAuth extends JwtBearerProvider<AuthUser> {
 
   protected async validate(claims: JwtClaims): Promise<AuthUser | null> {
     if (!claims.sub) return null;
-    const { data } = await this.supabase.admin
-      .from('profiles')
-      .select('role, full_name')
-      .eq('id', claims.sub)
-      .maybeSingle();
+    const sub = claims.sub;
+    const data = await this.profiles.get(sub, async () => {
+      const { data: row } = await this.supabase.admin.from('profiles').select('role, full_name').eq('id', sub).maybeSingle();
+      return row;
+    });
     if (!data) return null; // deleted user: reject the token
     return {
       id: claims.sub,
