@@ -1,3 +1,4 @@
+import sharp from 'sharp';
 import { BadRequestException, Injectable, NotFoundException, type OnModuleInit } from '@nestjs/common';
 import { SwrCache } from '../common/swr-cache.js';
 import { sniffFile } from '../common/files.js';
@@ -24,9 +25,17 @@ export class UniversitiesService implements OnModuleInit {
   private readonly infoCache = new SwrCache<Map<number, { count: number; name: string | null }>>(5 * 60_000, 1);
   private readonly listCache = new SwrCache<unknown>(60_000, 200);
 
-  /** Warm the slow program counts at start-up. */
+  /** Warm the slow program counts and the small logo copies at start-up (in the background). */
   onModuleInit() {
     void this.programInfo().catch(() => undefined);
+    void this.warmLogos().catch(() => undefined);
+  }
+
+  private async warmLogos() {
+    const { data } = await this.supabase.admin.from('universities').select('univ_key').not('logo_path', 'is', null).overrideTypes<{ univ_key: number }[]>();
+    for (const u of data ?? []) {
+      for (const w of [128, 256, 480]) await this.getLogoSized(u.univ_key, w).catch(() => undefined);
+    }
   }
 
   /** univ_key -> number of programs and the (usually Persian) name used in the programs data. Cached 5 minutes. */
@@ -101,6 +110,32 @@ export class UniversitiesService implements OnModuleInit {
   }
 
   /** The logo picture (bytes + type), read from the private bucket. */
+  private readonly logoRows = new SwrCache<{ path: string; at: string } | null>(30_000, 200);
+  private readonly logoVariants = new Map<string, Buffer>();
+
+  /**
+   * The logo picture (bytes + type). With `width`, a small WebP copy is made (kept in memory), so pages that
+   * show a logo 100 px wide do not download the 500 px original. The stored original is never changed.
+   */
+  async getLogoSized(univKey: number, width?: number): Promise<{ buffer: Buffer; mime: string }> {
+    if (!width) return this.getLogo(univKey);
+    const row = await this.logoRows.get(String(univKey), async () => {
+      const { data, error } = await this.supabase.admin.from('universities').select('logo_path,logo_updated_at').eq('univ_key', univKey).maybeSingle();
+      if (error) throw new Error(`Could not load the university: ${error.message}`);
+      return data?.logo_path ? { path: data.logo_path, at: String(data.logo_updated_at) } : null;
+    });
+    if (!row) throw new NotFoundException('This university has no logo');
+    const key = `${row.path}|${row.at}|${width}`;
+    let out = this.logoVariants.get(key);
+    if (!out) {
+      const { buffer } = await this.getLogo(univKey);
+      out = await sharp(buffer).resize({ width, withoutEnlargement: true }).webp({ quality: 82 }).toBuffer();
+      if (this.logoVariants.size >= 400) this.logoVariants.delete(this.logoVariants.keys().next().value as string);
+      this.logoVariants.set(key, out);
+    }
+    return { buffer: out, mime: 'image/webp' };
+  }
+
   async getLogo(univKey: number): Promise<{ buffer: Buffer; mime: string }> {
     const { data, error } = await this.supabase.admin
       .from('universities').select('logo_path').eq('univ_key', univKey).maybeSingle();
@@ -129,6 +164,7 @@ export class UniversitiesService implements OnModuleInit {
       .from('universities').update({ logo_path: path, logo_updated_at: now }).eq('univ_key', univKey);
     if (e2) throw new Error(`Could not save the logo: ${e2.message}`);
     this.listCache.clear();
+    this.logoRows.clear();
     return { univ_key: univKey, has_logo: true, logo_v: new Date(now).getTime() };
   }
 
@@ -142,6 +178,7 @@ export class UniversitiesService implements OnModuleInit {
       .from('universities').update({ logo_path: null, logo_updated_at: null }).eq('univ_key', univKey);
     if (e2) throw new Error(`Could not remove the logo: ${e2.message}`);
     this.listCache.clear();
+    this.logoRows.clear();
     return { univ_key: univKey, has_logo: false, logo_v: null };
   }
 }

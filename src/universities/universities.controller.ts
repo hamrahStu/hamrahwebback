@@ -1,10 +1,11 @@
-import { BadRequestException, Controller, Delete, Get, Header, Param, Put, Query, StreamableFile, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { BadRequestException, Controller, Delete, Get, Header, Param, Put, Query, Res, StreamableFile, UploadedFile, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { Public } from '@nestjs/authentication';
 import { ApiBearerAuth, ApiBody, ApiConsumes, ApiTags } from '@nestjs/swagger';
 import { Roles } from '../auth/roles.js';
 import { Throttle } from '@nestjs/throttler';
-import { listUniversitiesQuery, univKeyParam, type ListUniversitiesQuery } from './universities.schemas.js';
+import type { Response } from 'express';
+import { listUniversitiesQuery, logoQuery, univKeyParam, type ListUniversitiesQuery, type LogoQuery } from './universities.schemas.js';
 import { UniversitiesService } from './universities.service.js';
 
 // Public catalog, cacheable for a minute (same rules as the programs catalog).
@@ -31,11 +32,16 @@ export class UniversitiesController {
   // The picture. A page on another origin shows it in an <img>, so helmet's same-origin rule is relaxed here.
   // The URL carries ?v=<logo_v>, so a long cache is safe: a new logo gets a new URL.
   @Throttle({ default: { limit: 600, ttl: 60_000 } })
-  @Header('Cache-Control', 'public, max-age=86400')
   @Header('Cross-Origin-Resource-Policy', 'cross-origin')
   @Get(':univKey/logo')
-  async logo(@Param('univKey', { schema: univKeyParam }) univKey: number) {
-    const { buffer, mime } = await this.universities.getLogo(univKey);
+  async logo(
+    @Param('univKey', { schema: univKeyParam }) univKey: number,
+    @Query({ schema: logoQuery }) query: LogoQuery,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    // with ?v= the URL changes whenever the logo changes, so browsers and CDNs may keep it for a year
+    res.setHeader('Cache-Control', query.v ? 'public, max-age=31536000, immutable' : 'public, max-age=3600');
+    const { buffer, mime } = await this.universities.getLogoSized(univKey, query.w);
     return new StreamableFile(buffer, { type: mime });
   }
 

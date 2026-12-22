@@ -10,3 +10,7 @@ export const listUniversitiesQuery = z.object({
 export type ListUniversitiesQuery = z.infer<typeof listUniversitiesQuery>;
 
 export const univKeyParam = z.coerce.number().int().min(1);
+
+/** ?w=<pixels> asks for a smaller copy; ?v=<logo_v> only makes the URL change when the logo changes. */
+export const logoQuery = z.object({ w: z.coerce.number().int().min(32).max(800).optional(), v: z.string().max(40).optional() });
+export type LogoQuery = z.infer<typeof logoQuery>;
