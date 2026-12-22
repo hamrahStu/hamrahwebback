@@ -25,6 +25,13 @@ export class ProgramsController {
     return this.programs.facets(query);
   }
 
+  // Only the ids (for sitemap.xml). Declared before programs/:programId.
+  @Header('Cache-Control', 'public, max-age=3600')
+  @Get('programs/sitemap')
+  async sitemap() {
+    return { ids: await this.programs.sitemapIds() };
+  }
+
   // Declared before programs/:programId so "filters" is not read as an id.
   @Header('Cache-Control', 'public, max-age=60')
   @Get('programs/filters')

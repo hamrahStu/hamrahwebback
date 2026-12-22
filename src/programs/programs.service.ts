@@ -60,6 +60,7 @@ export class ProgramsService implements OnModuleInit {
   // refreshed in the background. Lists and live filter counts are kept for a minute per query.
   private readonly catalogCache = new SwrCache<Catalog>(CACHE_MS, 1);
   private readonly listCache = new SwrCache<unknown>(60_000, 400);
+  private readonly idsCache = new SwrCache<number[]>(3_600_000, 1);
 
   constructor(private readonly supabase: SupabaseService) {}
 
@@ -71,7 +72,22 @@ export class ProgramsService implements OnModuleInit {
   invalidateCache() {
     this.catalogCache.clear();
     this.listCache.clear();
+    this.idsCache.clear();
     void this.getCatalog().catch(() => undefined);
+  }
+
+  /** Every program id, for the website's sitemap.xml (kept one hour; emptied on a programs import). */
+  sitemapIds(): Promise<number[]> {
+    return this.idsCache.get('all', async () => {
+      const ids: number[] = [];
+      for (let from = 0; ; from += 1000) {
+        const { data, error } = await this.supabase.admin.from('programs').select('program_id').order('program_id').range(from, from + 999).overrideTypes<{ program_id: number }[]>();
+        if (error) throw new Error(`Sitemap query failed: ${error.message}`);
+        ids.push(...data.map((r) => r.program_id));
+        if (data.length < 1000) break;
+      }
+      return ids;
+    });
   }
 
   list(query: ListProgramsQuery) {
