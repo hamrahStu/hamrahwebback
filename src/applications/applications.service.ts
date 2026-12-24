@@ -173,7 +173,7 @@ export class ApplicationsService {
     const updated = await this.changeStatus(id, 'draft', 'submitted', userId, null, snapshot);
     if (!updated) throw new ConflictException('This application was already submitted');
     await this.notifications.notify(
-      userId, 'درخواست شما دریافت شد', `درخواست شما برای برنامهٔ «${program.title as string}» ارسال شد و به‌زودی بررسی می‌شود.`, id,
+      userId, 'درخواست شما دریافت شد', `درخواست شما برای برنامه «${program.title as string}» ارسال شد و به‌زودی بررسی می‌شود.`, id,
     );
     return updated;
   }
