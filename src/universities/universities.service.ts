@@ -2,6 +2,7 @@ import sharp from 'sharp';
 import { BadRequestException, Injectable, NotFoundException, type OnModuleInit } from '@nestjs/common';
 import { SwrCache } from '../common/swr-cache.js';
 import { sniffFile } from '../common/files.js';
+import { ProgramsService } from '../programs/programs.service.js';
 import { SupabaseService } from '../supabase/supabase.service.js';
 import type { ListUniversitiesQuery } from './universities.schemas.js';
 
@@ -20,7 +21,7 @@ function withLogoFlags<T extends Row>(row: T) {
 
 @Injectable()
 export class UniversitiesService implements OnModuleInit {
-  constructor(private readonly supabase: SupabaseService) {}
+  constructor(private readonly supabase: SupabaseService, private readonly programs: ProgramsService) {}
 
   private readonly infoCache = new SwrCache<Map<number, { count: number; name: string | null }>>(5 * 60_000, 1);
   private readonly listCache = new SwrCache<unknown>(60_000, 200);
@@ -165,6 +166,7 @@ export class UniversitiesService implements OnModuleInit {
     if (e2) throw new Error(`Could not save the logo: ${e2.message}`);
     this.listCache.clear();
     this.logoRows.clear();
+    this.programs.invalidateLogos();
     return { univ_key: univKey, has_logo: true, logo_v: new Date(now).getTime() };
   }
 
@@ -179,6 +181,7 @@ export class UniversitiesService implements OnModuleInit {
     if (e2) throw new Error(`Could not remove the logo: ${e2.message}`);
     this.listCache.clear();
     this.logoRows.clear();
+    this.programs.invalidateLogos();
     return { univ_key: univKey, has_logo: false, logo_v: null };
   }
 }

@@ -40,7 +40,7 @@ export class UniversitiesController {
     @Res({ passthrough: true }) res: Response,
   ) {
     // with ?v= the URL changes whenever the logo changes, so browsers and CDNs may keep it for a year
-    res.setHeader('Cache-Control', query.v ? 'public, max-age=31536000, immutable' : 'public, max-age=3600');
+    res.setHeader('Cache-Control', query.v ? 'public, max-age=31536000, immutable' : 'public, no-cache');
     const { buffer, mime } = await this.universities.getLogoSized(univKey, query.w);
     return new StreamableFile(buffer, { type: mime });
   }

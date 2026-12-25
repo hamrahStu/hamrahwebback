@@ -61,6 +61,8 @@ export class ProgramsService implements OnModuleInit {
   private readonly catalogCache = new SwrCache<Catalog>(CACHE_MS, 1);
   private readonly listCache = new SwrCache<unknown>(60_000, 400);
   private readonly idsCache = new SwrCache<number[]>(3_600_000, 1);
+  /** university id -> logo version (time of the last logo change), so program cards ask for the right picture */
+  private readonly logoVersions = new SwrCache<Map<number, number>>(30_000, 1);
 
   constructor(private readonly supabase: SupabaseService) {}
 
@@ -69,7 +71,22 @@ export class ProgramsService implements OnModuleInit {
     void this.getCatalog().catch(() => undefined);
   }
 
+  private loadLogoVersions(): Promise<Map<number, number>> {
+    return this.logoVersions.get('all', async () => {
+      const { data, error } = await this.supabase.admin.from('universities').select('univ_key,logo_path,logo_updated_at').not('logo_path', 'is', null);
+      if (error) throw new Error(`Logo versions query failed: ${error.message}`);
+      return new Map((data ?? []).map((r) => [r.univ_key as number, new Date(r.logo_updated_at as string).getTime()]));
+    });
+  }
+
+  /** A logo was uploaded or removed: forget the cached program lists and logo versions (the catalog is unaffected). */
+  invalidateLogos() {
+    this.listCache.clear();
+    this.logoVersions.clear();
+  }
+
   invalidateCache() {
+    this.logoVersions.clear();
     this.catalogCache.clear();
     this.listCache.clear();
     this.idsCache.clear();
@@ -109,7 +126,9 @@ export class ProgramsService implements OnModuleInit {
       .order('program_id')
       .range(from, from + limit - 1);
     if (error) throw new Error(`Programs query failed: ${error.message}`);
-    return { data, page, limit, total: count ?? 0 };
+    const versions = await this.loadLogoVersions().catch(() => new Map<number, number>());
+    const rows = (data as { institution_id: number | null }[]).map((r) => ({ ...r, logo_v: (r.institution_id !== null ? versions.get(r.institution_id) : undefined) ?? null }));
+    return { data: rows, page, limit, total: count ?? 0 };
   }
 
   /** For each filter box: how many programs every value would give with the OTHER boxes' choices applied. */
@@ -154,7 +173,8 @@ export class ProgramsService implements OnModuleInit {
       .maybeSingle();
     if (error) throw new Error(`Programs query failed: ${error.message}`);
     if (!data) throw new NotFoundException('Program not found');
-    return data;
+    const versions = await this.loadLogoVersions().catch(() => new Map<number, number>());
+    return { ...data, logo_v: (data.institution_id !== null ? versions.get(data.institution_id) : undefined) ?? null };
   }
 
   async universities() {
