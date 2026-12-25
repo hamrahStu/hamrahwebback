@@ -31,6 +31,9 @@ import {
 } from './applications.schemas.js';
 import { ApplicationsService } from './applications.service.js';
 
+/** Largest document a student can upload (must match the 'documents' bucket limit in the migrations). */
+export const MAX_DOCUMENT_BYTES = 10 * 1024 * 1024;
+
 @ApiTags('student: applications')
 @ApiBearerAuth()
 @Controller('applications')
@@ -86,7 +89,7 @@ export class ApplicationsController {
       properties: { file: { type: 'string', format: 'binary' }, type: { type: 'string', enum: [...DOCUMENT_TYPES] } },
     },
   })
-  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 10 * 1024 * 1024, files: 1 } }))
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: MAX_DOCUMENT_BYTES, files: 1 } }))
   upload(
     @CurrentUser() user: AuthUser,
     @Param('id', { schema: uuidParam }) id: string,
