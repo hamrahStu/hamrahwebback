@@ -8,6 +8,7 @@ import { SupabaseModule } from './supabase/supabase.module.js';
 import { AuthModule } from './auth/auth.module.js';
 import { ProgramsModule } from './programs/programs.module.js';
 import { UniversitiesModule } from './universities/universities.module.js';
+import { ArticlesModule } from './articles/articles.module.js';
 import { ImportsModule } from './imports/imports.module.js';
 import { StudentsModule } from './students/students.module.js';
 import { ApplicationsModule } from './applications/applications.module.js';
@@ -27,6 +28,7 @@ import { HealthController } from './health/health.controller.js';
     AuthModule,
     ProgramsModule,
     UniversitiesModule,
+    ArticlesModule,
     ImportsModule,
     StudentsModule,
     ApplicationsModule,

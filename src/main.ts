@@ -7,6 +7,8 @@ import { AppModule } from './app.module.js';
 
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
+  // article bodies are longer than the 100 KB default of the JSON reader
+  app.useBodyParser('json', { limit: '1mb' });
   const proxies = Number(process.env.TRUST_PROXY ?? 0);
   if (proxies > 0) app.set('trust proxy', proxies);
   app.use(helmet());

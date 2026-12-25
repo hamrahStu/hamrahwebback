@@ -51,10 +51,21 @@ describe('API (e2e)', () => {
     ['GET', '/api/notifications'],
     ['GET', '/api/admin/applications'],
     ['GET', '/api/admin/students'],
+    ['GET', '/api/admin/articles'],
+    ['POST', '/api/admin/articles'],
+    ['GET', '/api/admin/article-categories'],
   ])('%s %s requires a token', (method, path) => {
     const server = app.getHttpServer();
     const r = method === 'POST' ? request(server).post(path) : request(server).get(path);
     return r.expect(401);
+  });
+
+  it('GET /api/articles/<not a uuid>/cover rejects the id', () => {
+    return request(app.getHttpServer()).get('/api/articles/abc/cover').expect(400);
+  });
+
+  it('GET /api/articles rejects limit above 50', () => {
+    return request(app.getHttpServer()).get('/api/articles?limit=500').expect(400);
   });
 
   it('rejects an invalid application id before touching the database', () => {
