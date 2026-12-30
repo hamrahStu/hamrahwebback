@@ -8,8 +8,16 @@ import { readFileSync } from 'node:fs';
 const { SUPABASE_URL, SUPABASE_ACCESS_TOKEN, EMAIL_LOGO_URL } = process.env;
 if (!SUPABASE_URL || !SUPABASE_ACCESS_TOKEN) { console.error('SUPABASE_URL and SUPABASE_ACCESS_TOKEN are required in .env'); process.exit(1); }
 const ref = new URL(SUPABASE_URL).hostname.split('.')[0];
-const logo = EMAIL_LOGO_URL ? `<img src="${EMAIL_LOGO_URL}" alt="همراه دانشجو" height="56" style="display:block;margin:0 auto 12px auto;border:0;">` : '';
-const tpl = (name) => readFileSync(new URL(`../supabase/templates/${name}.html`, import.meta.url), 'utf8').replace('<!--LOGO-->', logo);
+// With a logo, the plain-text name (between the NAME markers) is dropped because the logo already says it.
+// The logo sits on a white card: its navy lettering would disappear on the navy header.
+const logo = EMAIL_LOGO_URL
+  ? `<table role="presentation" cellpadding="0" cellspacing="0" align="center" style="margin:0 auto 14px auto;"><tr><td style="background:#ffffff;border-radius:18px;padding:12px 20px;"><img src="${EMAIL_LOGO_URL}" alt="همراه دانشجو | HD EDUCATION" width="170" style="display:block;width:170px;height:auto;border:0;"></td></tr></table>`
+  : '';
+const tpl = (name) => {
+  let html = readFileSync(new URL(`../supabase/templates/${name}.html`, import.meta.url), 'utf8').replace('<!--LOGO-->', logo);
+  if (EMAIL_LOGO_URL) html = html.replace(/<!--NAME-->[\s\S]*?<!--\/NAME-->/, '');
+  return html.replace(/<!--\/?NAME-->/g, '');
+};
 
 const body = {
   mailer_subjects_confirmation: 'تأیید ایمیل شما در همراه دانشجو',
