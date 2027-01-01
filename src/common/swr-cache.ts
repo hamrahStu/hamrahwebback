@@ -10,10 +10,17 @@ export class SwrCache<T> {
 
   constructor(private readonly ttlMs: number, private readonly maxEntries = 500) {}
 
-  async get(key: string, load: () => Promise<T>): Promise<T> {
+  /**
+   * `mustBeFresh(value)` true = never serve this value stale: once it is older than the TTL the caller waits for
+   * a new load (used for admin roles, so a demoted or deleted admin is stopped at the first request).
+   */
+  async get(key: string, load: () => Promise<T>, mustBeFresh?: (value: T) => boolean): Promise<T> {
     const hit = this.items.get(key);
     if (hit) {
-      if (Date.now() - hit.at >= this.ttlMs) void this.refresh(key, load).catch(() => undefined);
+      if (Date.now() - hit.at >= this.ttlMs) {
+        if (mustBeFresh?.(hit.value)) return this.refresh(key, load);
+        void this.refresh(key, load).catch(() => undefined);
+      }
       return hit.value;
     }
     return this.refresh(key, load);

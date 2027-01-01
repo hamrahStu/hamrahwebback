@@ -6,10 +6,13 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type { Env } from '../config/env.js';
-import { studentCanEditDocuments, type ApplicationStatus } from '../common/application-status.js';
-import { displayName, sniffFile } from '../common/files.js';
+import {
+  isOpenApplication, MAX_DOCUMENTS_PER_APPLICATION, MAX_OPEN_APPLICATIONS, studentCanDelete, studentCanEditDocuments,
+  type ApplicationStatus,
+} from '../common/application-status.js';
+import { displayName, folderLabel, isOwnPath, sniffFile } from '../common/files.js';
 import { NotificationsService } from '../notifications/notifications.service.js';
 import { StudentsService } from '../students/students.service.js';
 import { SupabaseService } from '../supabase/supabase.service.js';
@@ -17,7 +20,6 @@ import type { CreateApplicationDto, DocumentType, UpdateApplicationDto } from '.
 
 type Row = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 const BUCKET = 'documents';
-const MAX_DOCUMENTS = 30;
 
 @Injectable()
 export class ApplicationsService {
@@ -85,6 +87,12 @@ export class ApplicationsService {
     if (!open.includes(term)) {
       throw new BadRequestException({ message: 'This term is not open for applications', openTerms: open });
     }
+    // Same program again: the unique rule answers "already exists" (the site then opens that one).
+    const { data: mineNow } = await this.db.from('applications').select('program_id,status').eq('student_id', userId);
+    const openCount = (mineNow ?? []).filter((a: Row) => isOpenApplication(a.status as ApplicationStatus)).length;
+    if (openCount >= MAX_OPEN_APPLICATIONS) {
+      throw new ConflictException(`You can have at most ${MAX_OPEN_APPLICATIONS} open applications. Finish or delete one first.`);
+    }
     const { data, error } = await this.db
       .from('applications')
       .insert({ student_id: userId, program_id: dto.program_id, academic_term: term })
@@ -92,6 +100,9 @@ export class ApplicationsService {
       .single();
     if (error) {
       if (error.code === '23505') throw new ConflictException('You already have an application for this program');
+      if (error.message.includes('at most 5 open applications')) {
+        throw new ConflictException(`You can have at most ${MAX_OPEN_APPLICATIONS} open applications. Finish or delete one first.`);
+      }
       throw new Error(`Could not create the application: ${error.message}`);
     }
     return data;
@@ -201,6 +212,17 @@ export class ApplicationsService {
 
   // ---------- documents ----------
 
+  /** "<label>__<student id>": a folder people can recognise in Supabase Storage (the id keeps it unique and safe). */
+  private async studentFolder(userId: string): Promise<string> {
+    const { data } = await this.db.from('profiles').select('full_name').eq('id', userId).maybeSingle();
+    let label = folderLabel((data?.full_name as string | null) ?? '');
+    if (!label) {
+      const u = await this.db.auth.admin.getUserById(userId);
+      label = folderLabel((u.data.user?.email ?? '').split('@')[0] ?? '');
+    }
+    return label ? `${label}__${userId}` : userId;
+  }
+
   async uploadDocument(userId: string, id: string, type: DocumentType, file: Express.Multer.File) {
     const app = await this.getOwn(userId, id);
     if (!studentCanEditDocuments(app.status as ApplicationStatus)) {
@@ -208,21 +230,36 @@ export class ApplicationsService {
     }
     const kind = sniffFile(file.buffer);
     if (!kind) throw new BadRequestException('Only PDF, JPG, PNG or WEBP files are accepted');
-    const { count } = await this.db
-      .from('application_documents').select('id', { count: 'exact', head: true }).eq('application_id', id);
-    if ((count ?? 0) >= MAX_DOCUMENTS) throw new BadRequestException('Too many documents on this application');
+    const { data: existing } = await this.db.from('application_documents').select('id,file_hash,storage_path').eq('application_id', id);
+    if ((existing?.length ?? 0) >= MAX_DOCUMENTS_PER_APPLICATION) {
+      throw new BadRequestException(`Too many documents on this application (at most ${MAX_DOCUMENTS_PER_APPLICATION})`);
+    }
+    // The same file (same content, whatever its name) is never stored twice in one application.
+    const hash = createHash('sha256').update(file.buffer).digest('hex');
+    if ((existing ?? []).some((d: Row) => d.file_hash === hash)) {
+      throw new ConflictException('This file was already uploaded in this application');
+    }
 
-    const path = `${userId}/${id}/${randomUUID()}.${kind.ext}`; // storage name never comes from the client
+    // storage name never comes from the client; the document type in the name makes files easy to recognise in the bucket
+    // An application keeps ONE folder: if it already has files, new ones go next to them (even if the student renamed themselves since).
+    const known = (existing ?? []).map((d: Row) => d.storage_path as string).find((p) => isOwnPath(p, userId, id));
+    const folder = known ? known.split('/').slice(0, 2).join('/') : `${await this.studentFolder(userId)}/${id}`;
+    const path = `${folder}/${type}-${randomUUID()}.${kind.ext}`;
     const up = await this.db.storage.from(BUCKET).upload(path, file.buffer, { contentType: kind.mime, upsert: false });
     if (up.error) throw new Error(`Upload failed: ${up.error.message}`);
 
     const { data, error } = await this.db
       .from('application_documents')
-      .insert({ application_id: id, type, file_name: displayName(file.originalname), storage_path: path })
+      .insert({ application_id: id, type, file_name: displayName(file.originalname), storage_path: path, file_hash: hash })
       .select('id,application_id,type,file_name,status,review_comment,created_at')
       .single();
     if (error) {
       await this.db.storage.from(BUCKET).remove([path]);
+      // the database safety nets answer parallel requests that slipped past the checks above
+      if (error.code === '23505') throw new ConflictException('This file was already uploaded in this application');
+      if (error.message.includes('Too many documents')) {
+        throw new BadRequestException(`Too many documents on this application (at most ${MAX_DOCUMENTS_PER_APPLICATION})`);
+      }
       throw new Error(`Could not save the document: ${error.message}`);
     }
     // An open request for this document type is now answered.
@@ -246,12 +283,51 @@ export class ApplicationsService {
     await this.db.storage.from(BUCKET).remove([doc.storage_path as string]);
   }
 
+  /**
+   * Delete a DRAFT application with everything that belongs to it, including its files in storage.
+   * (Drafts were never reviewed, so nobody needs them; a submitted application is kept as a record.)
+   * The database goes first: if removing the files fails afterwards, only harmless private leftovers remain,
+   * never a document row that points at a missing file.
+   */
+  async deleteApplication(userId: string, id: string) {
+    const app = await this.getOwn(userId, id);
+    if (!studentCanDelete(app.status as ApplicationStatus)) {
+      throw new ConflictException('Only a draft application can be deleted');
+    }
+    const { data: docs } = await this.db.from('application_documents').select('storage_path').eq('application_id', id);
+    const { data: gone, error } = await this.db
+      .from('applications').delete().eq('id', id).eq('student_id', userId).eq('status', 'draft').select('id').maybeSingle();
+    if (error) throw new Error(`Could not delete the application: ${error.message}`);
+    if (!gone) throw new ConflictException('Only a draft application can be deleted');
+    // files: the rows' paths plus anything else stored in this application's folder(s)
+    const folders = new Set<string>([`${userId}/${id}`, `${await this.studentFolder(userId)}/${id}`]);
+    const paths = new Set<string>();
+    for (const d of docs ?? []) {
+      const p = d.storage_path as string;
+      if (isOwnPath(p, userId, id)) { paths.add(p); folders.add(p.split('/').slice(0, 2).join('/')); }
+    }
+    for (const folder of folders) {
+      const listed = await this.db.storage.from(BUCKET).list(folder, { limit: 100 });
+      for (const f of listed.data ?? []) paths.add(`${folder}/${f.name}`);
+    }
+    const safe = [...paths].filter((p) => isOwnPath(p, userId, id)); // never remove anything outside this application
+    if (safe.length) {
+      const removed = await this.db.storage.from(BUCKET).remove(safe);
+      if (removed.error) console.error(`Application ${id} deleted, but some files could not be removed: ${removed.error.message}`);
+    }
+  }
+
   /** 60-second signed link. Ownership is checked by the caller. */
   async signedUrl(applicationId: string, docId: string, inline = false) {
     const { data: doc } = await this.db
       .from('application_documents')
       .select('storage_path,file_name').eq('id', docId).eq('application_id', applicationId).maybeSingle();
     if (!doc) throw new NotFoundException('Document not found');
+    // Defence in depth: a file is only ever served from its own application's folder (see isOwnPath).
+    const { data: owner } = await this.db.from('applications').select('student_id').eq('id', applicationId).maybeSingle();
+    if (!owner || !isOwnPath(doc.storage_path as string, owner.student_id as string, applicationId)) {
+      throw new NotFoundException('Document not found');
+    }
     const { data, error } = await this.db.storage
       .from(BUCKET).createSignedUrl(doc.storage_path as string, 60, inline ? undefined : { download: doc.file_name as string });
     if (error?.message.toLowerCase().includes('not found')) {

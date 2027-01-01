@@ -24,3 +24,29 @@ export function displayName(original: string): string {
   const cleaned = base.replace(/[\u0000-\u001f\u007f<>:"|?*]/g, '').trim();
   return (cleaned || 'file').slice(0, 120);
 }
+
+/**
+ * A readable, storage-safe label for a student's folder: latin letters/digits only ("shiva-sadeghi").
+ * Names in other alphabets give an empty string (the caller then uses the e-mail name instead).
+ */
+export function folderLabel(text: string): string {
+  return text
+    .normalize('NFKD')
+    .replace(/[^ -~]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 30)
+    .replace(/-+$/g, '');
+}
+
+/**
+ * Is this storage path inside the folder of this student's application?
+ * Accepted shapes: "<student id>/<application id>/file" (older files) and
+ * "<label>__<student id>/<application id>/file" (readable folders). The ids decide, the label is only for people.
+ */
+export function isOwnPath(path: string, studentId: string, applicationId: string): boolean {
+  if (path.startsWith(`${studentId}/${applicationId}/`)) return true;
+  const [folder, app, file, ...rest] = path.split('/');
+  return !!file && rest.length === 0 && app === applicationId && /^[a-z0-9-]{1,30}__/.test(folder ?? '') && folder!.endsWith(`__${studentId}`);
+}

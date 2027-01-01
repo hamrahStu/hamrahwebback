@@ -66,6 +66,13 @@ export class ApplicationsController {
     return this.applications.update(user.id, id, dto);
   }
 
+  /** Delete a draft application and its files. Submitted applications cannot be deleted. */
+  @Delete(':id')
+  @HttpCode(204)
+  async removeApplication(@CurrentUser() user: AuthUser, @Param('id', { schema: uuidParam }) id: string) {
+    await this.applications.deleteApplication(user.id, id);
+  }
+
   @Post(':id/submit')
   @HttpCode(200)
   @Throttle({ default: { limit: 10, ttl: 60_000 } })

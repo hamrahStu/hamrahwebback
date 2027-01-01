@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 export const listUniversitiesQuery = z.object({
-  q: z.string().trim().min(1).max(100).optional(),          // text in the university name
+  q: z.string().trim().min(1).max(100).refine((v) => !v.includes('\u0000'), 'Invalid text').optional(),          // text in the university name
   city: z.string().trim().min(1).max(100).optional(),       // exact municipality name
   country: z.string().trim().min(1).max(100).optional(),    // exact nation name
   page: z.coerce.number().int().min(1).default(1),

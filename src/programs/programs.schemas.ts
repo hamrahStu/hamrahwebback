@@ -3,7 +3,8 @@ import { z } from 'zod';
 /** A filter that may be repeated (?city=A&city=B); a value matches if ANY of them matches. */
 const many = <T extends z.ZodType>(item: T) =>
   z.preprocess((v) => (v === undefined ? undefined : Array.isArray(v) ? v : [v]), z.array(item).min(1).max(200).optional());
-const str = (max: number) => z.string().trim().min(1).max(max);
+// A NUL character (\u0000) cannot be stored or compared in PostgreSQL text: refuse it with a clean 400.
+const str = (max: number) => z.string().trim().min(1).max(max).refine((v) => !v.includes('\u0000'), 'Invalid text');
 
 export const listProgramsSchema = z.object({
   page: z.coerce.number().int().min(1).default(1),
@@ -11,7 +12,7 @@ export const listProgramsSchema = z.object({
   /** Text contained in the program title. */
   q: many(str(100)),
   /** Text contained in the university name. */
-  university: z.string().trim().min(1).max(100).optional(),
+  university: z.string().trim().min(1).max(100).refine((v) => !v.includes('\u0000'), 'Invalid text').optional(),
   institutionId: many(z.coerce.number().int()),
   city: many(str(100)),
   /** Exact country, e.g. "Turkey". */

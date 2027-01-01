@@ -3,7 +3,7 @@ import { z } from 'zod';
 const page = z.coerce.number().int().min(1).default(1);
 
 export const listArticlesQuery = z.object({
-  q: z.string().trim().min(1).max(100).optional(),
+  q: z.string().trim().min(1).max(100).refine((v) => !v.includes('\u0000'), 'Invalid text').optional(),
   category: z.string().trim().min(1).max(120).optional(),   // category slug
   page,
   limit: z.coerce.number().int().min(1).max(50).default(9),
@@ -19,7 +19,7 @@ export type CoverQuery = z.infer<typeof coverQuery>;
 
 // ---- admin ----
 export const adminListArticlesQuery = z.object({
-  q: z.string().trim().min(1).max(100).optional(),
+  q: z.string().trim().min(1).max(100).refine((v) => !v.includes('\u0000'), 'Invalid text').optional(),
   status: z.enum(['draft', 'published']).optional(),
   page,
   limit: z.coerce.number().int().min(1).max(100).default(20),

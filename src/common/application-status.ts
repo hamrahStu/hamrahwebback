@@ -20,6 +20,21 @@ export function canAdminMove(from: ApplicationStatus, to: ApplicationStatus): bo
   return ADMIN_TRANSITIONS[from].includes(to);
 }
 
+/** A student may have at most this many OPEN applications at the same time... */
+export const MAX_OPEN_APPLICATIONS = 5;
+/** ...and at most this many uploaded documents inside one application. */
+export const MAX_DOCUMENTS_PER_APPLICATION = 7;
+
+/** "Open" = still in progress: everything except rejected and completed ones. */
+export function isOpenApplication(status: ApplicationStatus): boolean {
+  return status !== 'rejected' && status !== 'completed';
+}
+
+/** A student may delete only a draft (a submitted application is a record the consultants work with). */
+export function studentCanDelete(status: ApplicationStatus): boolean {
+  return status === 'draft';
+}
+
 /** While the student may still add or remove documents. */
 export function studentCanEditDocuments(status: ApplicationStatus): boolean {
   return status === 'draft' || status === 'documents_required';

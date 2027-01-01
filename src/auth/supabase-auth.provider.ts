@@ -7,7 +7,7 @@ import { SwrCache } from '../common/swr-cache.js';
 import type { AuthUser, Role } from './auth-user.js';
 
 // Role/name lookups are kept for 20 s so a page that fires several requests asks the database once.
-// (A role change or a deleted account therefore takes up to 20 s to be noticed.)
+// (A role change or a deleted account therefore takes up to 20 s to be noticed; for an admin the check is always fresh after 20 s.)
 const PROFILE_TTL_MS = 20_000;
 type Profile = { role: string; full_name: string | null } | null;
 
@@ -43,7 +43,7 @@ export class SupabaseAuth extends JwtBearerProvider<AuthUser> {
     const data = await this.profiles.get(sub, async () => {
       const { data: row } = await this.supabase.admin.from('profiles').select('role, full_name').eq('id', sub).maybeSingle();
       return row;
-    });
+    }, (cached) => cached?.role === 'admin');
     if (!data) return null; // deleted user: reject the token
     return {
       id: claims.sub,
