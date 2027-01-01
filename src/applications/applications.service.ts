@@ -119,14 +119,20 @@ export class ApplicationsService {
   }
 
   async getMineDetail(userId: string, id: string) {
-    const app = await this.getOwn(userId, id);
-    const [program, documents, requests, history, readiness] = await Promise.all([
-      this.getProgram(app.program_id as number),
+    // Everything is asked at the same time (one round trip to the database instead of three in a row).
+    // The ownership check happens before anything is returned, so other students' ids still give 404.
+    const [appRes, documents, requests, history, missingDetails] = await Promise.all([
+      this.db.from('applications').select('*, program:programs(*)').eq('id', id).eq('student_id', userId).maybeSingle(),
       this.db.from('application_documents').select('*').eq('application_id', id).order('created_at'),
       this.db.from('document_requests').select('id,document_type,message,fulfilled_at,created_at').eq('application_id', id).order('created_at'),
       this.db.from('application_status_history').select('from_status,to_status,note,created_at').eq('application_id', id).order('created_at'),
-      this.readiness(userId, app),
+      this.students.missingDetails(userId),
     ]);
+    if (appRes.error) throw new Error(`Could not load the application: ${appRes.error.message}`);
+    if (!appRes.data) throw new NotFoundException('Application not found');
+    const { program, ...app } = appRes.data as Row;
+    if (!program) throw new NotFoundException('Program not found');
+    const readiness = this.readinessOf(app, missingDetails, documents.data ?? []);
     // storage_path is internal: students download through the signed-URL endpoint.
     const docs = (documents.data ?? []).map(({ storage_path: _p, ...d }: Row) => d);
     return { application: app, program, documents: docs, document_requests: requests.data ?? [], history: history.data ?? [], readiness };
@@ -157,7 +163,11 @@ export class ApplicationsService {
       this.students.missingDetails(userId),
       this.db.from('application_documents').select('type,status').eq('application_id', app.id as string),
     ]);
-    const have = new Set((docs.data ?? []).filter((d: Row) => d.status !== 'rejected').map((d: Row) => d.type as string));
+    return this.readinessOf(app, details, docs.data ?? []);
+  }
+
+  private readinessOf(app: Row, details: string[], docs: Row[]) {
+    const have = new Set(docs.filter((d) => d.status !== 'rejected').map((d) => d.type as string));
     const missingDocuments = this.requiredDocuments.filter((t) => !have.has(t));
     return {
       missing_details: details,

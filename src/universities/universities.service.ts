@@ -90,7 +90,11 @@ export class UniversitiesService implements OnModuleInit {
   }
 
   /** Cities and countries that exist in the table, with counts, for the filter boxes. */
-  async filters() {
+  filters() {
+    return this.listCache.get('filters', () => this.loadFilters()) as ReturnType<UniversitiesService['loadFilters']>;
+  }
+
+  private async loadFilters() {
     const { data, error } = await this.supabase.admin.from('universities').select('municipality_name,nation_name');
     if (error) throw new Error(`Could not read universities: ${error.message}`);
     const count = (key: 'municipality_name' | 'nation_name') => {

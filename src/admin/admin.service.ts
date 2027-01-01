@@ -1,3 +1,4 @@
+import { SwrCache } from '../common/swr-cache.js';
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { ApplicationsService } from '../applications/applications.service.js';
 import { canAdminMove, DOCUMENT_TYPE_LABELS, STATUS_LABELS, type ApplicationStatus } from '../common/application-status.js';
@@ -30,35 +31,26 @@ export class AdminService {
 
   // ---------- overview ----------
 
-  /** Numbers for the admin home page. */
+  /** Numbers for the admin home page (one database call for all counts + one for the latest applications, run together). */
   async overview() {
-    const count = async (table: string, filter?: (q: any) => any) => { // eslint-disable-line @typescript-eslint/no-explicit-any
-      let q = this.db.from(table).select('*', { count: 'exact', head: true });
-      if (filter) q = filter(q);
-      const { count: n, error } = await q;
-      if (error) throw new Error(`Overview query on ${table} failed: ${error.message}`);
-      return n ?? 0;
-    };
-    const statuses = Object.keys(STATUS_LABELS) as ApplicationStatus[];
-    const [programs, universities, students, admins, pendingImports, toReview, ...perStatus] = await Promise.all([
-      count('programs'),
-      count('universities'),
-      count('profiles', (q) => q.eq('role', 'student')),
-      count('profiles', (q) => q.eq('role', 'admin')),
-      count('import_batches', (q) => q.eq('status', 'pending')),
-      count('application_documents', (q) => q.eq('status', 'uploaded')),
-      ...statuses.map((st) => count('applications', (q) => q.eq('status', st))),
+    const [counts, recent] = await Promise.all([
+      this.db.rpc('admin_overview'),
+      this.db
+        .from('applications')
+        .select('id,status,program_id,academic_term,submitted_at,updated_at')
+        .neq('status', 'draft')
+        .order('updated_at', { ascending: false })
+        .limit(5),
     ]);
-    const applications = Object.fromEntries(statuses.map((st, i) => [st, perStatus[i]]));
-    const recent = await this.db
-      .from('applications')
-      .select('id,status,program_id,academic_term,submitted_at,updated_at')
-      .neq('status', 'draft')
-      .order('updated_at', { ascending: false })
-      .limit(5);
+    if (counts.error) throw new Error(`Overview query failed: ${counts.error.message}`);
+    const c = counts.data as Record<string, number | Record<string, number>>;
+    const byStatus = c.applications as Record<string, number>;
+    const statuses = Object.keys(STATUS_LABELS) as ApplicationStatus[];
     return {
-      programs, universities, students, admins, pending_imports: pendingImports, documents_to_review: toReview,
-      applications, recent_applications: recent.data ?? [],
+      programs: c.programs, universities: c.universities, students: c.students, admins: c.admins,
+      pending_imports: c.pending_imports, documents_to_review: c.documents_to_review,
+      applications: Object.fromEntries(statuses.map((st) => [st, byStatus[st] ?? 0])),
+      recent_applications: recent.data ?? [],
     };
   }
 
@@ -82,19 +74,20 @@ export class AdminService {
   }
 
   async applicationDetail(id: string) {
-    const app = await this.getApplication(id);
-    if (app.status === 'draft') throw new NotFoundException('Application not found'); // drafts stay private
-    const [program, documents, requests, history, notes, student] = await Promise.all([
-      this.db.from('programs').select('*').eq('program_id', app.program_id).maybeSingle(),
+    const [appRes, documents, requests, history, notes] = await Promise.all([
+      this.db.from('applications').select('*, program:programs(*)').eq('id', id).maybeSingle(),
       this.db.from('application_documents').select('id,type,file_name,status,review_comment,created_at').eq('application_id', id).order('created_at'),
       this.db.from('document_requests').select('*').eq('application_id', id).order('created_at'),
       this.db.from('application_status_history').select('*').eq('application_id', id).order('created_at'),
       this.db.from('application_notes').select('id,body,created_at,author_id,profiles(full_name)').eq('application_id', id).order('created_at'),
-      this.studentDetail(app.student_id as string),
     ]);
+    if (appRes.error) throw new Error(`Could not load the application: ${appRes.error.message}`);
+    const { program, ...app } = (appRes.data ?? {}) as Row;
+    if (!appRes.data || app.status === 'draft') throw new NotFoundException('Application not found'); // drafts stay private
+    const student = await this.studentDetail(app.student_id as string);
     return {
       application: app,
-      program: program.data,
+      program: program ?? null,
       student,
       documents: documents.data ?? [],
       document_requests: requests.data ?? [],
@@ -191,22 +184,20 @@ export class AdminService {
     return { data, page: q.page, limit: q.limit, total: count ?? 0 };
   }
 
+  /** E-mail addresses change rarely and the lookup goes through the slow Auth API, so keep them for a few minutes. */
+  private readonly emails = new SwrCache<string | null>(5 * 60_000, 500);
+
   async studentDetail(userId: string) {
-    const [profile, details, user] = await Promise.all([
+    const [profile, details, email, apps] = await Promise.all([
       this.db.from('profiles').select('id,role,full_name,phone,created_at').eq('id', userId).maybeSingle(),
       this.db.from('student_details').select('*').eq('user_id', userId).maybeSingle(),
-      this.db.auth.admin.getUserById(userId),
+      this.emails.get(userId, async () => (await this.db.auth.admin.getUserById(userId)).data.user?.email ?? null),
+      this.db
+        .from('applications')
+        .select('id,program_id,status,academic_term,submitted_at,created_at,programs(title,institution)')
+        .eq('student_id', userId).neq('status', 'draft').order('created_at', { ascending: false }),
     ]);
     if (!profile.data) throw new NotFoundException('Student not found');
-    const apps = await this.db
-      .from('applications')
-      .select('id,program_id,status,academic_term,submitted_at,created_at,programs(title,institution)')
-      .eq('student_id', userId).neq('status', 'draft').order('created_at', { ascending: false });
-    return {
-      profile: profile.data,
-      email: user.data.user?.email ?? null,
-      details: details.data,
-      applications: apps.data ?? [],
-    };
+    return { profile: profile.data, email, details: details.data, applications: apps.data ?? [] };
   }
 }
